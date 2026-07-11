@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: fct_race_results
+    description: >
+      Fact table of race results at grain (season, round, driver_id).
+      Includes position deltas, classification flags, and conformed
+      finish-status buckets.
+    columns:
+      - name: result_key
+        description: "Surrogate key: md5(season-round-driver_id)"
+        tests:
+          - unique
+          - not_null
+
+      - name: season
+        tests:
+          - not_null
+
+      - name: round
+        tests:
+          - not_null
+
+      - name: driver_id
+        tests:
+          - not_null
+
+      - name: points
+        tests:
+          - not_null
+
+      - name: finish_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - 'FINISHED'
+                  - 'LAPPED'
+                  - 'DISQUALIFIED'
+                  - 'ACCIDENT'
+                  - 'RETIRED'

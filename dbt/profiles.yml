@@ -1,0 +1,9 @@
+# path is relative to the dbt/ working directory (CWD when dbt runs)
+f1_pipeline:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../data/f1.duckdb
+      schema: main
+      threads: 1
