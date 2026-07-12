@@ -3,3 +3,4 @@ dbt-duckdb
 requests
 pytz
 python-dateutil
+matplotlib

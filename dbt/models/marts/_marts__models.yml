@@ -40,3 +40,24 @@ models:
                   - 'DISQUALIFIED'
                   - 'ACCIDENT'
                   - 'RETIRED'
+
+  - name: mart_championship_progression
+    description: >
+      Cumulative championship standings after each round.
+      Grain: (season, round, driver_id). Points are race-only
+      (sprint points deferred to Phase 2). Tiebreak is
+      cumulative points then wins (simplified countback).
+    columns:
+      - name: progression_key
+        description: "Surrogate key: md5(season-round-driver_id)"
+        tests:
+          - unique
+          - not_null
+
+      - name: cumulative_points
+        tests:
+          - not_null
+
+      - name: standings_position
+        tests:
+          - not_null
