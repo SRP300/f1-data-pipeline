@@ -83,3 +83,35 @@ models:
       - name: standings_position
         tests:
           - not_null
+
+  - name: mart_race_changes
+    description: >
+      Per-round standings-diff engine. Two-grain design: row_type
+      discriminates 'driver' and 'constructor' rows. Holds raw
+      computed deltas (position changes, gap movements, points scored)
+      for the future story engine. Presentation lives downstream.
+    columns:
+      - name: change_key
+        description: "Surrogate key: md5(row_type-season-round-entity_id)"
+        tests:
+          - unique
+          - not_null
+
+      - name: row_type
+        tests:
+          - accepted_values:
+              values:
+                - 'driver'
+                - 'constructor'
+
+      - name: championship_position
+        tests:
+          - not_null
+
+      - name: season
+        tests:
+          - not_null
+
+      - name: round
+        tests:
+          - not_null
