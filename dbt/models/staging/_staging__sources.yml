@@ -7,3 +7,4 @@ sources:
       - name: race_results
       - name: driver_standings
       - name: constructor_standings
+      - name: sprint_results
