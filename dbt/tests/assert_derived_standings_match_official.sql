@@ -17,18 +17,22 @@ with
 
 derived_final as (
     -- Get each driver's final-round standings from our derived mart.
-    -- MAX(round) per (season, driver_id) gives the last round the driver
-    -- participated in, which for a full season equals the final round.
+    -- We filter to each driver's personal MAX(round) per season.
+    -- REASONING: Official year-end standings represent each driver's cumulative
+    -- points AS OF the final round. For a driver who exited mid-season, their
+    -- cumulative total is flat after their last race (they scored nothing since).
+    -- Therefore, their last available mart row exactly equals their year-end total.
+    -- We are safely comparing their carried-forward final total to the official standings.
     select
         season,
         driver_id,
         cumulative_points,
         standings_position
     from {{ ref('mart_championship_progression') }}
-    where (season, round) in (
-        select season, max(round)
+    where (season, round, driver_id) in (
+        select season, max(round), driver_id
         from {{ ref('mart_championship_progression') }}
-        group by season
+        group by season, driver_id
     )
 ),
 

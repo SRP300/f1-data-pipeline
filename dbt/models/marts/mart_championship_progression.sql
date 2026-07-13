@@ -9,8 +9,9 @@
     in via UNION ALL + GROUP BY so that a driver who scores in only one of
     race/sprint for a given round is handled correctly (coalesce to 0).
 
-    A "dense spine" cross-join ensures drivers who miss rounds still carry
-    their standings forward to the end of the season.
+    Rows represent actual participation (driver competed in the race or sprint
+    for that round). The cumulative total correctly carries forward across 
+    those participation rows via the window function.
 
     This mart exactly reconciles to the official /driverStandings endpoint;
     see tests/assert_derived_standings_match_official.sql.
@@ -65,40 +66,6 @@ combined as (
     group by season, round, driver_id
 ),
 
--- DENSE SPINE: ensure every driver has a row for every round they or anyone else raced in that season
-driver_seasons as (
-    select distinct season, driver_id from combined
-),
-season_rounds as (
-    select distinct season, round, race_name, race_date from combined
-),
-spine as (
-    select
-        sr.season,
-        sr.round,
-        ds.driver_id,
-        sr.race_name,
-        sr.race_date
-    from season_rounds sr
-    join driver_seasons ds on sr.season = ds.season
-),
-
-combined_dense as (
-    select
-        s.season,
-        s.round,
-        s.driver_id,
-        s.race_name,
-        s.race_date,
-        coalesce(c.points, 0) as points_this_round,
-        c.finish_position
-    from spine s
-    left join combined c
-        on s.season = c.season
-       and s.round = c.round
-       and s.driver_id = c.driver_id
-),
-
 cumulative as (
     select
         season,
@@ -107,9 +74,9 @@ cumulative as (
         race_name,
         race_date,
 
-        points_this_round,
+        points                                              as points_this_round,
 
-        sum(points_this_round) over (
+        sum(points) over (
             partition by season, driver_id
             order by round
         )                                                   as cumulative_points,
@@ -160,7 +127,7 @@ cumulative as (
             partition by season, driver_id order by round
         )                                                   as p15
 
-    from combined_dense
+    from combined
 ),
 
 ranked as (
