@@ -61,3 +61,25 @@ models:
       - name: standings_position
         tests:
           - not_null
+
+  - name: mart_constructor_progression
+    description: >
+      Cumulative constructor championship standings after each round.
+      Grain: (season, round, constructor_id). Points are race+sprint,
+      attributed by the constructor_id on the result row (handles
+      mid-season driver swaps). Tiebreak is cumulative points then
+      GP race wins.
+    columns:
+      - name: progression_key
+        description: "Surrogate key: md5(season-round-constructor_id)"
+        tests:
+          - unique
+          - not_null
+
+      - name: cumulative_points
+        tests:
+          - not_null
+
+      - name: standings_position
+        tests:
+          - not_null
