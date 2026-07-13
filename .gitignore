@@ -19,3 +19,6 @@ dbt/dbt_packages/
 .DS_Store
 .vscode/
 .idea/
+
+__pycache__/
+*.pyc
