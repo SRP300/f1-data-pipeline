@@ -16,6 +16,9 @@ Usage:
     python3 -m story_engine.detector
     python3 -m story_engine.detector --dry-run
     python3 -m story_engine.detector --season 2025 --top 3
+
+``--dry-run`` is a read-only preview: it reads ``pipeline_state.json`` and
+reports what the next real run would do, without writing state or posting.
 """
 
 from __future__ import annotations
@@ -204,6 +207,15 @@ def _clear_pending(state: dict) -> None:
     state["pending_seen_count"] = 0
 
 
+def _dry_run_suffix(msg: str) -> str:
+    """Append a dry-run marker unless the message already carries one."""
+    if msg.endswith("(dry run).") or msg.endswith("(dry run)"):
+        return msg
+    if msg.endswith("."):
+        return f"{msg[:-1]} (dry run)."
+    return f"{msg} (dry run)."
+
+
 def detect_and_post(
     con: duckdb.DuckDBPyConnection,
     season: int,
@@ -214,14 +226,15 @@ def detect_and_post(
 ) -> DetectionResult:
     """Detect a new stable round and post its recap (or report why not).
 
-    See module docstring for the stability state machine.  ``dry_run=True`` runs
-    the full detection logic and persists pending/stability progress, but at
-    the STABLE point it only logs what it *would* post — no Discord call and no
-    advance of ``last_posted_round``.
+    See module docstring for the stability state machine.  ``dry_run=True`` reads
+    the current state file and reports what a real run *would* do next — no
+    ``save_state`` calls, no Discord post, no mutation of ``pipeline_state.json``.
     """
     latest = get_latest_available_round(con, season)
     if latest is None:
         msg = f"No race results found for season {season}."
+        if dry_run:
+            msg = _dry_run_suffix(msg)
         logger.info(msg)
         return DetectionResult(action=ACTION_NO_DATA, round=None, message=msg)
 
@@ -230,6 +243,8 @@ def detect_and_post(
 
     if latest <= last_posted:
         msg = f"Round {latest} already posted (last_posted_round={last_posted})."
+        if dry_run:
+            msg = _dry_run_suffix(msg)
         logger.info(msg)
         return DetectionResult(
             action=ACTION_ALREADY_POSTED, round=latest, message=msg
@@ -240,25 +255,37 @@ def detect_and_post(
     pending_round = state.get("pending_round")
 
     if pending_round != candidate:
-        state["pending_round"] = candidate
-        state["pending_fingerprint"] = current_fp
-        state["pending_seen_count"] = 1
-        save_state(state_path, state)
-        msg = (
-            f"Round {candidate} seen for the first time; "
-            f"awaiting stability (1/{STABILITY_THRESHOLD})."
-        )
+        if not dry_run:
+            state["pending_round"] = candidate
+            state["pending_fingerprint"] = current_fp
+            state["pending_seen_count"] = 1
+            save_state(state_path, state)
+            msg = (
+                f"Round {candidate} seen for the first time; "
+                f"awaiting stability (1/{STABILITY_THRESHOLD})."
+            )
+        else:
+            msg = (
+                f"Round {candidate} would await stability "
+                f"(1/{STABILITY_THRESHOLD}) (dry run)."
+            )
         logger.info(msg)
         return DetectionResult(action=ACTION_PENDING, round=candidate, message=msg)
 
     if current_fp != state.get("pending_fingerprint"):
-        state["pending_fingerprint"] = current_fp
-        state["pending_seen_count"] = 1
-        save_state(state_path, state)
-        msg = (
-            f"Round {candidate} results changed; "
-            f"restarting stability (1/{STABILITY_THRESHOLD})."
-        )
+        if not dry_run:
+            state["pending_fingerprint"] = current_fp
+            state["pending_seen_count"] = 1
+            save_state(state_path, state)
+            msg = (
+                f"Round {candidate} results changed; "
+                f"restarting stability (1/{STABILITY_THRESHOLD})."
+            )
+        else:
+            msg = (
+                f"Round {candidate} would restart stability "
+                f"(1/{STABILITY_THRESHOLD}) (dry run)."
+            )
         logger.info(msg)
         return DetectionResult(
             action=ACTION_RESULTS_CHANGED, round=candidate, message=msg
@@ -266,14 +293,20 @@ def detect_and_post(
 
     # Same fingerprint as last check — increment stability counter.
     seen = int(state.get("pending_seen_count", 0)) + 1
-    state["pending_seen_count"] = seen
 
     if seen < STABILITY_THRESHOLD:
-        save_state(state_path, state)
-        msg = (
-            f"Round {candidate} stable ({seen}/{STABILITY_THRESHOLD}); "
-            "waiting one more check."
-        )
+        if not dry_run:
+            state["pending_seen_count"] = seen
+            save_state(state_path, state)
+            msg = (
+                f"Round {candidate} stable ({seen}/{STABILITY_THRESHOLD}); "
+                "waiting one more check."
+            )
+        else:
+            msg = (
+                f"Round {candidate} would await stability "
+                f"({seen}/{STABILITY_THRESHOLD}) (dry run)."
+            )
         logger.info(msg)
         return DetectionResult(
             action=ACTION_AWAITING_STABILITY, round=candidate, message=msg
@@ -286,8 +319,9 @@ def detect_and_post(
             "would post recap (dry run)."
         )
         logger.info(msg)
-        save_state(state_path, state)
         return DetectionResult(action=ACTION_WOULD_POST, round=candidate, message=msg)
+
+    state["pending_seen_count"] = seen
 
     if not webhook_url:
         msg = "Webhook URL is required to post but was not provided."
@@ -346,7 +380,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Detect and track stability without posting or advancing state.",
+        help="Preview the next action from current state without writing or posting.",
     )
     parser.add_argument(
         "--top",
