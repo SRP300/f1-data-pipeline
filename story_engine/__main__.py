@@ -16,6 +16,7 @@ import logging
 import sys
 
 from story_engine.assembler import build_recap, render_recap_text
+from story_engine.base import StoryModule
 from story_engine.db import get_connection
 from story_engine.discord import (
     build_embed,
@@ -30,6 +31,18 @@ from story_engine.modules.gap_watch import GapWatchModule
 from story_engine.modules.notable_dnf import NotableDNFModule
 from story_engine.modules.race_day_climber import RaceDayClimberModule
 from story_engine.modules.teammate_h2h import TeammateH2HModule
+
+
+def get_modules() -> list[StoryModule]:
+    """Return the v1 story-module roster (shared by the CLI and the detector)."""
+    return [
+        ChampionshipMoverModule(),
+        RaceDayClimberModule(),
+        NotableDNFModule(),
+        ConstructorBattleModule(),
+        GapWatchModule(),
+        TeammateH2HModule(),
+    ]
 
 
 def parse_args() -> argparse.Namespace:
@@ -78,15 +91,7 @@ def main() -> None:
         datefmt="%Y-%m-%dT%H:%M:%S",
     )
 
-    # v1 module roster — grows as later story modules land.
-    modules = [
-        ChampionshipMoverModule(),
-        RaceDayClimberModule(),
-        NotableDNFModule(),
-        ConstructorBattleModule(),
-        GapWatchModule(),
-        TeammateH2HModule(),
-    ]
+    modules = get_modules()
 
     # Fail fast on a missing secret BEFORE doing any work: a clear message, no
     # traceback, and no wasted DB queries.
