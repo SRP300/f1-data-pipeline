@@ -38,6 +38,11 @@ MAX_TOTAL = 6000
 # F1 red — a tasteful accent for the embed's left border.
 F1_RED = 0xE10600
 
+# Bullet prefix for story lines in the embed description.  Kept as a literal
+# bullet (not markdown "- ") so rendering doesn't depend on Discord's list
+# handling; each story sits on its own "\n"-separated line.
+_STORY_BULLET = "• "
+
 # Network timeout for the webhook POST (seconds).
 REQUEST_TIMEOUT = 15
 # Cap how long we honour a 429 Retry-After so we never hang.
@@ -140,14 +145,18 @@ def _fit_description(
     stories = [line for line in stories if line]
 
     def render(kept: list[str], hidden: int) -> str:
+        # Blocks are separated by a blank line ("\n\n"); lines within a block by
+        # "\n".  The podium sits on its own line, then each story gets its own
+        # bulleted line so Discord renders them separately (descriptions honour
+        # "\n" for line breaks).
         blocks: list[str] = []
         if podium:
             blocks.append(podium)
-        body_lines = list(kept)
+        story_lines = [f"{_STORY_BULLET}{line}" for line in kept]
         if hidden > 0:
-            body_lines.append(f"(+{hidden} more)")
-        if body_lines:
-            blocks.append("\n".join(body_lines))
+            story_lines.append(f"(+{hidden} more)")
+        if story_lines:
+            blocks.append("\n".join(story_lines))
         return "\n\n".join(blocks)
 
     kept = list(stories)
