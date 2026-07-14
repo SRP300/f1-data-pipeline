@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: stg_drivers
+    description: >
+      Driver dimension: one row per driver_id with a display name (full_name)
+      and 3-letter code, extracted from the raw_result JSON in
+      raw.race_results.  Joined by the story engine and recap furniture to
+      render real names instead of driver_id slugs.
+    columns:
+      - name: driver_id
+        description: "Jolpica/Ergast driver slug, e.g. 'norris'. One row each."
+        tests:
+          - unique
+          - not_null
+
+      - name: full_name
+        description: "Given + family name, e.g. 'Lando Norris'."
+        tests:
+          - not_null
+
+      - name: driver_code
+        description: "3-letter code, e.g. 'NOR'. NULL for some historical drivers."

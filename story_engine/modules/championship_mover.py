@@ -62,6 +62,7 @@ this_round as (
 
 scored as (
     select
+        coalesce(dd.full_name, t.driver_id)                 as full_name,
         t.driver_id,
         t.championship_position,
         t.prev_championship_position,
@@ -80,6 +81,7 @@ scored as (
 
     from this_round t
     join season_best sb on t.driver_id = sb.driver_id
+    left join staging.stg_drivers dd on t.driver_id = dd.driver_id
 
     -- a driver who didn't move is never newsworthy
     where t.position_delta is not null
@@ -87,6 +89,7 @@ scored as (
 )
 
 select
+    full_name,
     driver_id,
     championship_position,
     prev_championship_position,
@@ -172,7 +175,7 @@ class ChampionshipMoverModule(StoryModule):
         """
         delta = abs(int(record["position_delta"]))
         context = {
-            "driver": record["driver_id"],
+            "driver": record["full_name"],
             "pos": int(record["championship_position"]),
             "prev": int(record["prev_championship_position"]),
             "delta": delta,

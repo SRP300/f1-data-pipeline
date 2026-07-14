@@ -31,22 +31,24 @@ from story_engine.base import StoryModule, StoryResult
 
 _QUERY = """
 select
-    driver_id,
-    grid_position,
-    finish_position,
-    positions_gained_on_track,
+    coalesce(d.full_name, m.driver_id) as full_name,
+    m.driver_id,
+    m.grid_position,
+    m.finish_position,
+    m.positions_gained_on_track,
 
     -- newsworthiness score (judgment lives in SQL): size of the on-track gain
-    cast(positions_gained_on_track as double) as score
+    cast(m.positions_gained_on_track as double) as score
 
-from marts.mart_race_changes
-where row_type = 'driver'
-  and season = ?
-  and round = ?
+from marts.mart_race_changes m
+left join staging.stg_drivers d on m.driver_id = d.driver_id
+where m.row_type = 'driver'
+  and m.season = ?
+  and m.round = ?
   -- only genuine on-track gains; NULL means DNF/unclassified/pit-lane start
-  and positions_gained_on_track is not null
-  and positions_gained_on_track > 0
-order by score desc, driver_id
+  and m.positions_gained_on_track is not null
+  and m.positions_gained_on_track > 0
+order by score desc, m.driver_id
 limit 1
 """
 
@@ -98,7 +100,7 @@ class RaceDayClimberModule(StoryModule):
         """
         n = int(record["positions_gained_on_track"])
         context = {
-            "driver": record["driver_id"],
+            "driver": record["full_name"],
             "grid": int(record["grid_position"]),
             "finish": int(record["finish_position"]),
             "n": n,

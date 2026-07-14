@@ -15,6 +15,7 @@ import logging
 
 from story_engine.assembler import build_recap, render_recap_text
 from story_engine.db import get_connection
+from story_engine.furniture import get_podium, get_standings_snapshot
 from story_engine.modules.championship_mover import ChampionshipMoverModule
 from story_engine.modules.notable_dnf import NotableDNFModule
 from story_engine.modules.race_day_climber import RaceDayClimberModule
@@ -70,6 +71,8 @@ def main() -> None:
 
     con = get_connection(args.db)
     try:
+        podium = get_podium(con, args.season, args.round)
+
         if args.all:
             # Each module yields at most one result, so len(modules) is an exact
             # upper bound — effectively "no cap" while reusing the same path.
@@ -78,14 +81,19 @@ def main() -> None:
             )
         else:
             results = build_recap(con, args.season, args.round, modules)
+        stories = render_recap_text(results)
+
+        footer = get_standings_snapshot(con, args.season, args.round)
     finally:
         con.close()
 
-    recap = render_recap_text(results)
-    if recap:
-        print(recap)
+    # The podium header and standings footer always frame the recap; the story
+    # lines in the middle are skipped when nothing fired (e.g. round 1).
+    sections = [section for section in (podium, stories, footer) if section]
+    if sections:
+        print("\n\n".join(sections))
     else:
-        print(f"No notable stories for {args.season} round {args.round}.")
+        print(f"No data for {args.season} round {args.round}.")
 
 
 if __name__ == "__main__":

@@ -37,25 +37,27 @@ from story_engine.base import StoryModule, StoryResult
 
 _QUERY = """
 select
-    driver_id,
-    finish_status,
-    grid_position,
-    finish_position,
-    championship_position,
+    coalesce(d.full_name, m.driver_id) as full_name,
+    m.driver_id,
+    m.finish_status,
+    m.grid_position,
+    m.finish_position,
+    m.championship_position,
 
     -- newsworthiness score (judgment lives in SQL): prominence of who went out
     (
-        greatest(0, 21 - coalesce(grid_position, 21))          -- started up front
-        + greatest(0, 21 - coalesce(championship_position, 21))  -- high in standings
-        + case when finish_status = 'DISQUALIFIED' then 1.0 else 0.0 end
+        greatest(0, 21 - coalesce(m.grid_position, 21))          -- started up front
+        + greatest(0, 21 - coalesce(m.championship_position, 21))  -- high in standings
+        + case when m.finish_status = 'DISQUALIFIED' then 1.0 else 0.0 end
     ) as score
 
-from marts.mart_race_changes
-where row_type = 'driver'
-  and season = ?
-  and round = ?
-  and finish_status in ('DISQUALIFIED', 'ACCIDENT', 'RETIRED')
-order by score desc, driver_id
+from marts.mart_race_changes m
+left join staging.stg_drivers d on m.driver_id = d.driver_id
+where m.row_type = 'driver'
+  and m.season = ?
+  and m.round = ?
+  and m.finish_status in ('DISQUALIFIED', 'ACCIDENT', 'RETIRED')
+order by score desc, m.driver_id
 limit 1
 """
 
@@ -131,7 +133,7 @@ class NotableDNFModule(StoryModule):
         dsq_pos = f"from P{finish}" if finish is not None else "from the race"
 
         context = {
-            "driver": record["driver_id"],
+            "driver": record["full_name"],
             "from_grid": from_grid,
             "dsq_pos": dsq_pos,
         }
