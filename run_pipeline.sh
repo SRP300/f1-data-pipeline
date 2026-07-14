@@ -15,7 +15,7 @@
 #   ./run_pipeline.sh
 #
 # Optional env overrides (via .env or shell):
-#   SEASON=2025          — passed to extract modules (update for 2026+)
+#   SEASON=2026          — passed to extract modules (update for 2026+)
 #   UPTIME_KUMA_PUSH_URL — Uptime Kuma push monitor URL (no secrets in this file)
 
 set -euo pipefail
@@ -43,7 +43,7 @@ set -a
 [ -f .env ] && . ./.env
 set +a
 
-SEASON="${SEASON:-2025}"
+SEASON="${SEASON:-2026}"
 
 source venv/bin/activate
 
