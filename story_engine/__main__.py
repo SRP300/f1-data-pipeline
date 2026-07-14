@@ -17,8 +17,11 @@ from story_engine.assembler import build_recap, render_recap_text
 from story_engine.db import get_connection
 from story_engine.furniture import get_podium, get_standings_snapshot
 from story_engine.modules.championship_mover import ChampionshipMoverModule
+from story_engine.modules.constructor_battle import ConstructorBattleModule
+from story_engine.modules.gap_watch import GapWatchModule
 from story_engine.modules.notable_dnf import NotableDNFModule
 from story_engine.modules.race_day_climber import RaceDayClimberModule
+from story_engine.modules.teammate_h2h import TeammateH2HModule
 
 
 def parse_args() -> argparse.Namespace:
@@ -67,6 +70,9 @@ def main() -> None:
         ChampionshipMoverModule(),
         RaceDayClimberModule(),
         NotableDNFModule(),
+        ConstructorBattleModule(),
+        GapWatchModule(),
+        TeammateH2HModule(),
     ]
 
     con = get_connection(args.db)
