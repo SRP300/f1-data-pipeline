@@ -43,7 +43,7 @@ set -a
 [ -f .env ] && . ./.env
 set +a
 
-SEASON="${SEASON:-2026}"
+SEASON="${SEASON:-$(date +%Y)}"
 
 source venv/bin/activate
 
