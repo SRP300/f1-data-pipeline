@@ -29,8 +29,10 @@ from story_engine.base import StoryModule, StoryResult
 # Newsworthiness weights are inline (single source of truth in SQL):
 #     3.0 per position changed  +  10.0 for taking the lead
 #   + 0.25 per point of gap swing.
-# A team only qualifies if it actually moved position OR had a notable (>= 10pt)
-# swing in its gap to the constructors' leader.
+# A team qualifies if it moved championship position (newsworthy at ANY gap) OR
+# had a notable (>= 10pt) gap swing WHILE the battle is still competitive (gap
+# to the leader <= ~60pt).  A big swing on a runaway gap (e.g. 33pt when 325pt
+# behind) is noise, not news.
 # ---------------------------------------------------------------------------
 
 _QUERY = """
@@ -55,10 +57,15 @@ from marts.mart_race_changes
 where row_type = 'constructor'
   and season = ?
   and round = ?
-  -- a team that neither moved nor had a notable gap swing is not a story
+  -- Fire on a position change (newsworthy at any gap), OR on a gap swing that
+  -- is BOTH notable and competitive.  The competitive gate is essential: a big
+  -- swing while a distant second (large gap) is not a story.
   and (
         (position_delta is not null and position_delta <> 0)
-        or abs(coalesce(gap_to_leader_delta, 0)) >= 10.0    -- notable gap swing (tunable)
+        or (
+              abs(coalesce(gap_to_leader_delta, 0)) >= 10.0   -- a notable swing...
+          and coalesce(gap_to_leader, 999999) <= 60.0         -- ...while still competitive (~2 wins; tunable)
+        )
       )
 order by score desc, abs(coalesce(position_delta, 0)) desc, constructor_id
 limit 1
@@ -87,7 +94,7 @@ _CONSTRUCTOR_NAMES = {
 }
 
 # Phrasing pools, chosen by what happened, then one template per round (seeded).
-# Templates may use any of: {team} {pos} {n} {pts}.
+# Templates may use any of: {team} {pos} {gap} {swing} {pts}.
 _NEW_LEADER_TEMPLATES = [
     "{team} took over the constructors' championship lead.",
     "{team} are the new constructors' championship leaders.",
@@ -103,14 +110,18 @@ _DROPPED_TEMPLATES = [
     "{team} dropped to P{pos} in the constructors' standings this round.",
 ]
 
+# The gap-swing branch only fires when the gap is competitive (<= 60pt, enforced
+# in SQL), so {gap} is always a genuinely small deficit here — we never claim a
+# distant second "closed to within" a huge number.  {swing} is the size of this
+# round's move (gap_to_leader_delta).
 _GAP_CLOSED_TEMPLATES = [
-    "{team} closed to within {n} points of the constructors' lead.",
-    "{team} cut the gap to the constructors' leader to {n} points.",
+    "{team} closed the gap to the constructors' lead to {gap} points.",
+    "{team} cut the deficit to the constructors' leaders to {gap} points, gaining {swing} this round.",
 ]
 
 _GAP_WIDENED_TEMPLATES = [
-    "{team} fell further back, now {n} points off the constructors' lead.",
-    "{team} saw the gap to the constructors' lead grow to {n} points.",
+    "{team} slipped to {gap} points behind in the constructors' championship.",
+    "{team} lost {swing} points to the constructors' leaders, now {gap} points back.",
 ]
 
 
@@ -166,7 +177,8 @@ class ConstructorBattleModule(StoryModule):
         context = {
             "team": _team_name(record["constructor_id"]),
             "pos": int(record["championship_position"]),
-            "n": _format_points(record["gap_to_leader"]),
+            "gap": _format_points(record["gap_to_leader"]),
+            "swing": _format_points(abs(record["gap_to_leader_delta"] or 0)),
             "pts": _format_points(record["points_scored_this_round"]),
         }
 
