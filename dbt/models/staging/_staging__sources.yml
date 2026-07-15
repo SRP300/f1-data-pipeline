@@ -8,3 +8,4 @@ sources:
       - name: driver_standings
       - name: constructor_standings
       - name: sprint_results
+      - name: race_schedule

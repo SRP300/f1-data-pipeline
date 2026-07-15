@@ -21,3 +21,32 @@ models:
 
       - name: driver_code
         description: "3-letter code, e.g. 'NOR'. NULL for some historical drivers."
+
+  - name: stg_race_schedule
+    description: >
+      Race schedule (calendar): one row per (season, round) with the
+      scheduled race date.  Loaded from raw.race_schedule via the
+      Jolpica {season}/races endpoint.  Used by the staleness detector
+      to distinguish "nothing should have happened" from "a race
+      happened and its results never arrived."
+    columns:
+      - name: season
+        description: "Championship year."
+        tests:
+          - not_null
+
+      - name: round
+        description: "Round number within the season."
+        tests:
+          - not_null
+
+      - name: race_date
+        description: "Scheduled race date (DATE)."
+        tests:
+          - not_null
+
+      - name: schedule_key
+        description: "Surrogate key: md5(season-round). Unique per (season, round)."
+        tests:
+          - unique
+          - not_null

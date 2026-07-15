@@ -23,6 +23,8 @@ reports what the next real run would do, without writing state or posting.
 
 from __future__ import annotations
 
+import datetime
+
 import argparse
 import hashlib
 import json
@@ -56,6 +58,10 @@ DEFAULT_TOP_N = 3
 # Two consecutive identical fingerprints = stable enough to post.
 STABILITY_THRESHOLD = 2
 
+# Jolpica publishes results ~Monday after a Sunday race.  3 days means the
+# staleness alert fires Wednesday if results never appeared.
+STALENESS_DAYS = 3
+
 # DetectionResult.action values (stable strings for callers/tests).
 ACTION_NO_DATA = "no_data"
 ACTION_ALREADY_POSTED = "already_posted"
@@ -65,6 +71,7 @@ ACTION_AWAITING_STABILITY = "awaiting_stability"
 ACTION_WOULD_POST = "would_post"
 ACTION_POSTED = "posted"
 ACTION_POST_FAILED = "post_failed"
+ACTION_STALE = "stale"
 
 _FINGERPRINT_QUERY = """
 select driver_id, finish_position, points
@@ -77,6 +84,16 @@ _LATEST_ROUND_QUERY = """
 select max(round)
 from marts.fct_race_results
 where season = ?
+"""
+
+_STALE_ROUND_QUERY = """
+select round, race_name, race_date
+from staging.stg_race_schedule
+where season = ?
+  and race_date < current_date - ?
+  and round > ?
+order by round
+limit 1
 """
 
 
@@ -116,6 +133,42 @@ def get_latest_available_round(
     if row is None or row[0] is None:
         return None
     return int(row[0])
+
+
+def check_staleness(
+    con: duckdb.DuckDBPyConnection,
+    season: int,
+    last_posted_round: int,
+) -> DetectionResult | None:
+    """Return an ``ACTION_STALE`` result if a scheduled race is overdue.
+
+    A race is overdue when its ``race_date`` is more than
+    :data:`STALENESS_DAYS` in the past and its round has not been posted.
+    Returns ``None`` when nothing is stale (including when no schedule data
+    exists for the season — e.g. a future season with no calendar yet).
+    """
+    try:
+        row = con.execute(
+            _STALE_ROUND_QUERY, [season, STALENESS_DAYS, last_posted_round]
+        ).fetchone()
+    except duckdb.CatalogException:
+        # staging.stg_race_schedule does not exist yet (first run before
+        # dbt build).  Not stale — we simply cannot check.
+        logger.debug("stg_race_schedule not available; skipping staleness check.")
+        return None
+
+    if row is None:
+        return None
+
+    stale_round, race_name, race_date = row
+    days_ago = (datetime.date.today() - race_date).days
+    msg = (
+        f"STALE: {race_name} (round {stale_round}) was {days_ago} days ago "
+        f"and has not been posted (last_posted_round="
+        f"{last_posted_round})."
+    )
+    logger.warning(msg)
+    return DetectionResult(action=ACTION_STALE, round=stale_round, message=msg)
 
 
 def load_state(path: str | Path, season: int) -> dict:
@@ -232,6 +285,12 @@ def detect_and_post(
     """
     latest = get_latest_available_round(con, season)
     if latest is None:
+        # No results at all — but a race may be overdue.
+        state = load_state(state_path, season)
+        last_posted = int(state["last_posted_round"])
+        stale = check_staleness(con, season, last_posted)
+        if stale is not None:
+            return stale
         msg = f"No race results found for season {season}."
         if dry_run:
             msg = _dry_run_suffix(msg)
@@ -242,6 +301,10 @@ def detect_and_post(
     last_posted = int(state["last_posted_round"])
 
     if latest <= last_posted:
+        # All available results posted — but a newer race may be overdue.
+        stale = check_staleness(con, season, last_posted)
+        if stale is not None:
+            return stale
         msg = f"Round {latest} already posted (last_posted_round={last_posted})."
         if dry_run:
             msg = _dry_run_suffix(msg)
@@ -426,7 +489,7 @@ def main() -> None:
         con.close()
 
     print(result.message)
-    if result.action == ACTION_POST_FAILED:
+    if result.action in (ACTION_POST_FAILED, ACTION_STALE):
         sys.exit(1)
 
 

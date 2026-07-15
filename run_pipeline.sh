@@ -66,6 +66,10 @@ STEP="extract (standings)"
 echo "--- $STEP ---"
 python3 -m extract.extract_standings --season "$SEASON"
 
+STEP="extract (race schedule)"
+echo "--- $STEP ---"
+python3 -m extract.extract_schedule --season "$SEASON"
+
 # --- dbt ---------------------------------------------------------------------
 STEP="dbt build"
 echo "--- $STEP ---"
