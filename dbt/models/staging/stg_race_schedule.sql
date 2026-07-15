@@ -26,7 +26,14 @@ staged as (
         race_name,
 
         -- measures
-        cast(race_date as date)    as race_date
+        cast(race_date as date)    as race_date,
+        cast(race_datetime as timestamp)               as race_datetime,
+        cast(fp1_datetime as timestamp)                as fp1_datetime,
+        cast(fp2_datetime as timestamp)                as fp2_datetime,
+        cast(fp3_datetime as timestamp)                as fp3_datetime,
+        cast(qualifying_datetime as timestamp)         as qualifying_datetime,
+        cast(sprint_datetime as timestamp)             as sprint_datetime,
+        cast(sprint_qualifying_datetime as timestamp)  as sprint_qualifying_datetime
 
     from source
 )

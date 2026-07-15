@@ -50,3 +50,26 @@ models:
         tests:
           - unique
           - not_null
+
+      - name: race_datetime
+        description: "Exact UTC timestamp for the race."
+        tests:
+          - not_null
+
+      - name: fp1_datetime
+        description: "Exact UTC timestamp for Free Practice 1 (nullable)."
+
+      - name: fp2_datetime
+        description: "Exact UTC timestamp for Free Practice 2 (NULL on sprint weekends)."
+
+      - name: fp3_datetime
+        description: "Exact UTC timestamp for Free Practice 3 (NULL on sprint weekends)."
+
+      - name: qualifying_datetime
+        description: "Exact UTC timestamp for Qualifying (nullable)."
+
+      - name: sprint_datetime
+        description: "Exact UTC timestamp for the Sprint race (NULL on normal weekends)."
+
+      - name: sprint_qualifying_datetime
+        description: "Exact UTC timestamp for Sprint Qualifying (NULL on normal weekends)."

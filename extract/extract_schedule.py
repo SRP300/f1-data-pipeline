@@ -77,12 +77,25 @@ def save_raw_json(pages: list[dict], season: int) -> Path:
 # Flatten
 # ---------------------------------------------------------------------------
 
+def _session_datetime(race: dict, key: str) -> str | None:
+    """Return an ISO timestamp string for a session, or None if absent."""
+    session = race.get(key)
+    if not session:
+        return None
+    date = session.get("date")
+    time = session.get("time")
+    if date and time:
+        return f"{date}T{time}"
+    return None
+
+
 def flatten_races(pages: list[dict]) -> list[dict]:
     """
     Flatten the nested API response into one dict per (season, round).
 
-    Extracts the minimum columns needed for the staleness check:
-    season, round, race_name, race_date.
+    Extracts the minimum columns needed for the staleness check (season, round,
+    race_name, race_date) plus datetime strings for the race and all sessions
+    for the weekend preview.
     """
     rows: list[dict] = []
     for page in pages:
@@ -94,6 +107,13 @@ def flatten_races(pages: list[dict]) -> list[dict]:
                     "round": int(race["round"]),
                     "race_name": race["raceName"],
                     "race_date": race["date"],  # ISO string YYYY-MM-DD
+                    "race_datetime": f"{race['date']}T{race.get('time', '00:00:00Z')}",
+                    "fp1_datetime": _session_datetime(race, "FirstPractice"),
+                    "fp2_datetime": _session_datetime(race, "SecondPractice"),
+                    "fp3_datetime": _session_datetime(race, "ThirdPractice"),
+                    "qualifying_datetime": _session_datetime(race, "Qualifying"),
+                    "sprint_datetime": _session_datetime(race, "Sprint"),
+                    "sprint_qualifying_datetime": _session_datetime(race, "SprintQualifying"),
                 }
             )
     logger.info("Flattened %d race schedule rows", len(rows))
@@ -114,27 +134,35 @@ def load_race_schedule(
     Returns the number of rows inserted.
     """
     con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    
+    # DROP+CREATE, not DELETE WHERE season — this table holds ONE season at a
+    # time, unlike every other extractor. Revisit before historical backfill.
+    con.execute("DROP TABLE IF EXISTS raw.race_schedule")
     con.execute("""
-        CREATE TABLE IF NOT EXISTS raw.race_schedule (
+        CREATE TABLE raw.race_schedule (
             season     INTEGER  NOT NULL,
             round      INTEGER  NOT NULL,
             race_name  VARCHAR  NOT NULL,
             race_date  DATE     NOT NULL,
+            race_datetime               TIMESTAMP NOT NULL,
+            fp1_datetime                TIMESTAMP,
+            fp2_datetime                TIMESTAMP,
+            fp3_datetime                TIMESTAMP,
+            qualifying_datetime         TIMESTAMP,
+            sprint_datetime             TIMESTAMP,
+            sprint_qualifying_datetime  TIMESTAMP,
             PRIMARY KEY (season, round)
         )
     """)
-
-    con.execute(
-        "DELETE FROM raw.race_schedule WHERE season = ?", [season]
-    )
-    logger.info("Cleared existing race schedule for season %d", season)
 
     if rows:
         con.executemany(
             """
             INSERT INTO raw.race_schedule (
-                season, round, race_name, race_date
-            ) VALUES (?, ?, ?, ?)
+                season, round, race_name, race_date, race_datetime,
+                fp1_datetime, fp2_datetime, fp3_datetime, qualifying_datetime,
+                sprint_datetime, sprint_qualifying_datetime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -142,6 +170,13 @@ def load_race_schedule(
                     r["round"],
                     r["race_name"],
                     r["race_date"],
+                    r["race_datetime"],
+                    r["fp1_datetime"],
+                    r["fp2_datetime"],
+                    r["fp3_datetime"],
+                    r["qualifying_datetime"],
+                    r["sprint_datetime"],
+                    r["sprint_qualifying_datetime"],
                 )
                 for r in rows
             ],

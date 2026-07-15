@@ -101,6 +101,7 @@ def _default_state(season: int) -> dict:
     """Return a fresh pipeline-state dict for *season*."""
     return {
         "last_posted_round": -1,
+        "last_previewed_round": -1,
         "season": season,
         "pending_round": None,
         "pending_fingerprint": None,

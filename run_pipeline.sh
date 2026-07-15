@@ -87,6 +87,10 @@ STEP="story_engine detector"
 echo "--- $STEP ---"
 python3 -m story_engine.detector --season "$SEASON" || fail
 
+STEP="story_engine preview"
+echo "--- $STEP ---"
+python3 -m story_engine.preview --season "$SEASON" || fail
+
 # --- success -----------------------------------------------------------------
 if [ -n "${UPTIME_KUMA_PUSH_URL:-}" ]; then
   curl -fsS "${UPTIME_KUMA_PUSH_URL}?status=up&msg=OK" -o /dev/null \
