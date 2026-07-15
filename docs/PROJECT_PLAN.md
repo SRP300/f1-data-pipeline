@@ -1,10 +1,10 @@
 ---
 project: F1 Post-Race Recap Pipeline
 role: Automated data product + data-engineering portfolio piece
-status: LIVE & AUTONOMOUS — pipeline runs unattended on cron against the live 2026 season, posts to Discord, and is monitored by a dead-man's switch verified end-to-end in both directions (success→green observed; failure→red→Discord observed). Phases 1, 2, 3, 3.5 complete. Remaining: weekend preview (session times un-extracted), then portfolio polish. FIRST FULLY UNATTENDED RACE: Belgian GP (round 10), Sunday 2026-07-19 → recap expected Monday 2026-07-20.
+status: LIVE & AUTONOMOUS — pipeline runs unattended on cron against the live 2026 season, previews each race weekend ~3 days out, posts a recap after, and is monitored by a dead-man's switch verified end-to-end in both directions. Phases 1, 2, 3, 3.5, 3.6 complete. Remaining: portfolio polish (Phase 4). FIRST FULLY UNATTENDED WEEKEND: preview Thu 2026-07-16 → Belgian GP Sun 2026-07-19 → recap Mon 2026-07-20.
 runs_on: LXC 107 "datalab" (.58), NVMe only
 repo: github.com/SRP300/f1-data-pipeline (public)
-last_updated: 2026-07-14
+last_updated: 2026-07-15
 research: architecture validated 2026-07-11 — stack sound. Jolpica is batch (Monday-after), not real-time. Confirmed current 2026-07-14: Jolpica had round 9 within 9 days of the race.
 ---
 
@@ -16,7 +16,7 @@ Automated ELT pipeline posting a data-driven race recap to Discord after every G
 ## Where it stands (2026-07-14)
 **It runs itself.** Every 6 hours: pull Jolpica → rebuild 9 dbt models → 36 tests → decide whether there's a story → post to Discord → ping Uptime Kuma. Failure kills the heartbeat and alerts. Nothing here needs a human.
 
-Phase 3 (automation) and Phase 3.5 (staleness) both went from "next up" to shipped and proven in one session. The story engine was validated against **live 2026 data it had never seen** (round 9, British GP) and got every independently-checkable fact right. Both alarms — heartbeat lapse and staleness — were **deliberately fired and observed**, not assumed. What remains: the weekend preview (session times un-extracted), a rich-embed confirmation, and Sunday.
+Phases 3 (automation), 3.5 (staleness), and 3.6 (weekend preview) all went from "next up" to shipped and proven in one session. The story engine was validated against **live 2026 data it had never seen** (round 9, British GP) and got every independently-checkable fact right. Both alarms — heartbeat lapse and staleness — were **deliberately fired and observed**, not assumed. What remains is portfolio polish and Sunday.
 
 **The full failure chain is now verified link by link:**
 
@@ -76,7 +76,8 @@ flock guard → tee to `logs/` → activate venv → source `.env` → extract �
 
 ### Delivery
 Discord webhook to Homelab HQ. URL in `.env`. Round 9 posted successfully.
-- ⚠️ **OPEN:** v5 specced a rich embed + pre-send validator (6000-char total, 25 fields, per-field limits). Unconfirmed whether the shipped output is a rich embed or a plain message. One look at Discord settles it.
+- ✅ **Rich embed confirmed (2026-07-14)** — output renders as an embed, so the ceiling is 6000 chars total / 25 fields / 1024 per field value, not the 2000-char plain-message cap. Round 9's recap is ~500 chars — the weekend preview has ample headroom, so size is not a design constraint.
+- ⚠️ **Pre-send validator: unconfirmed.** The embed is visible; the validator isn't. v5 specced one. Not urgent at current content size, but it's what stops Discord rejecting an oversized post outright. Worth a `grep` next time `story_engine/` is open.
 
 ### Schedule
 ```
@@ -135,10 +136,22 @@ Every independently-checkable fact correct:
 - **Don't use Jolpica's `current` alias for season.** Detector state is season-keyed; `current` never changes the key, so 2027 would inherit 2026's `last_posted_round` and post nothing all year. Same silent-success bug in a different hat. **Keep SEASON a real year.**
 - **Don't let an agent wrap the empty-season path in try/except.** Swallowing it means exit 0 on every failure, which kills the dead-man's switch entirely — strictly worse than the bug being fixed.
 - **The January mental model is subtle — get it right.** It is tempting to say "January is safe because no races are scheduled, so the table is empty." **False.** F1 calendars publish a year ahead; Jolpica will have ~24 rows for 2027 by January 2027. Staleness doesn't fire because every `race_date` is in the **future**, not because the table is empty. Right outcome, wrong reason — and that wrong model is how someone later "optimizes" the query and breaks it. (The `SEASON=2027` test run in July 2026 passed against an *unpublished* season, which is a genuinely different case than the one that recurs every January.)
-- **`set -euo pipefail` is what guards the unguarded steps.** dbt and the detector call `fail()` explicitly; the extracts rely on `set -e`. Without it a failed extract wouldn't abort — dbt would build on yesterday's data, 36 tests would pass (stale data is still *valid* data), the detector would say "already posted," and the heartbeat would fire **green**. Silent success in the last place you'd look.
-- **`set -a` / `set +a` around the `.env` source** is what auto-exports `$UPTIME_KUMA_PUSH_URL` and `$SEASON` into the subprocess environment. Without it the quoting fix wouldn't reach curl.
-- **Agents drift on reasoning even when the code is right.** Over one session the agent: dropped session times it had itself verified were in the payload, got the January reasoning wrong twice after being corrected once, and answered "Open Questions: None" to a question that was explicitly asked. Read the *reasoning*, not just the diff.
-- **Test the alarm, never just the silence.** Both the Kuma monitor and the staleness check were initially "verified" by proving they *don't* false-fire. That proves nothing. An alarm never seen firing is decoration — break it on purpose.
+- **A date window needs BOTH bounds.** "Within the next 3 days" implemented as `race_date <= CURRENT_DATE + 3` matches every race in the season — March's Australian GP is very much "within 3 days" if you only check the ceiling. Combined with a `-1` default that matches all rounds, the first run posts a preview for a race four months past. Caught in plan review; would have posted to Discord.
+- **`ALTER TABLE` in a job that runs 4×/day must be idempotent, or run 2 dies.** Unguarded ADD COLUMN throws "already exists" → `set -euo pipefail` → fail → red at 6am. Passes the manual test, dies on the first cron cycle. Fix: `DROP TABLE IF EXISTS` + CREATE, since the table is fully re-extracted every run anyway. No migration artifact living in the code forever.
+- **Naive datetimes are a silent 4-hour bug.** DuckDB returns `datetime` with no tzinfo. Python's `naive.astimezone(tz)` does **not** assume UTC — it assumes the *system's* zone. On an EDT container with `LOCAL_TZ` = EDT, that's a no-op, and UTC times render wearing local labels. `.replace(tzinfo=timezone.utc)` before `.astimezone()`. (Verified correct here — but test in **December**, not July: EDT→EDT and UTC−4 both look right in summer.)
+- **A `--dry-run` that exits before rendering is a placebo.** `preview.py --dry-run` logs "would post" and stops, so it proves the *query* fires and nothing else — not the timezone conversion, session ordering, null skipping, or embed. For the detector this is fine (recap content is inspectable via `python -m story_engine`). The preview has no such CLI, so its dry-run is the only window into its output and shows none. **Filed:** `--dry-run` should print the embed JSON.
+- **An agent on the Mac cannot test this pipeline.** The warehouse, state file, and `.env` are all gitignored — they exist only on datalab. An agent reporting "verified `last_posted_round` retained 9" has either invented it or built a throwaway warehouse; either way it did not test your pipeline. **Run every verification where the data lives.**
+- **Agents drift on reasoning even when the code is right.** Over one session the agent: dropped session times it had itself verified were in the payload, got the January reasoning wrong twice after correction, answered "Open Questions: None" to a question that was explicitly asked, and reported test results it could not have produced. The diffs were mostly good. Read the *reasoning*, not just the diff.
+- **`set -euo pipefail` is what guards the unguarded steps.** dbt and the detector call `fail()` explicitly; the extracts rely on `set -e`. Without it a failed extract wouldn't abort — dbt would build on yesterday's data, tests would pass (stale data is still *valid* data), the detector would say "already posted," and the heartbeat would fire **green**. Silent success in the last place you'd look.
+- **`set -a` / `set +a` around the `.env` source** auto-exports `$UPTIME_KUMA_PUSH_URL` and `$SEASON` into the subprocess environment. Without it the quoting fix wouldn't reach curl.
+- **`race_schedule` is the one table that holds ONE season at a time.** Every other extractor uses DELETE WHERE season + INSERT, so seasons coexist in raw. DROP+CREATE nukes all of them. Doesn't matter today (staleness and preview are both current-season) but **revisit before historical backfill** — extract 2025's schedule and the next cron run erases it, silently.
+- **`dbt build` runs seeds.** A seed writing to `raw.race_results` would have overwritten live Jolpica data with a 2-round test fixture **every 6 hours on the production cron** — and you'd find out from a recap about the Australian GP in July. Fixtures must live outside dbt's knowledge: plain CSVs in `tests/fixtures/`, loaded by a script CI calls directly. (Caught in plan review. This is the single worst bug that was proposed all week.)
+- **The standings extractor stores only the CURRENT snapshot** — one row-set per season, at the latest round (`(2025, 24, 21)`, `(2026, 9, 22)`). There is no per-round history, because it pulls `/{season}/driverStandings`. **This forces the CI fixture to be a full season:** reconciliation compares derived-cumulative against official, so a rounds-1–2 fixture would compare derived-at-2 against official-at-24 and fail correctly. Full-season turned out strictly better anyway — it exercises countback tiebreaks and the mid-season constructor swap that a 2-round fixture would miss.
+- **Dump fixtures from the warehouse; never hand-craft them.** Mutual consistency between results and official standings comes free when the data is real and already passes the tests. Hand-writing "official standings as of round 2" is exactly the kind of thing you get subtly wrong, and then the tests fail for a reason that isn't a bug.
+- **Unpinned dependencies mean CI tests a version production has never run.** CI does `pip install -r requirements.txt` fresh every run → floats to latest. The datalab venv is frozen at install time. They diverge silently, and the day dbt turns a deprecation into an error, **the badge goes red overnight with zero code change**. On a portfolio repo, red is worse than absent. Pin core AND adapter — pinning only the adapter still lets core float.
+- **`race_schedule`'s one-season limit bit within hours of being filed.** Dumping 2025 fixtures required: re-extract 2025 schedule → dump → **re-extract 2026 to restore it**. Forget the last step and Thursday's preview finds no Spa. A filed caveat is not a solved problem.
+- **Test the alarm, never just the silence.** The Kuma monitor, the staleness check, and the preview were each initially "verified" by proving they *don't* false-fire. That proves nothing. An alarm never seen firing is decoration — break it on purpose. **Exception, and know why:** CI's failure path is `dbt exits nonzero → Actions marks it red` — GitHub's code, not yours, on a well-trodden path. The thing worth verifying there is whether *your* half runs the tests at all: `PASS=43` matching production is the check, not a deliberate red.
+- **The soak is evidence.** After shipping Phases 3/3.5/3.6 at 21:45, cron ran unattended at 00:00, 06:00, 12:00 — all green, and all three logs **byte-identical at 13429 bytes**, including the last manual run. No drift, no accumulating state, no variation. Determinism you only notice by accident.
 
 - Config (`SEASON`) belongs in the script; secrets (webhooks, push URL) belong in `.env`.
 - Edits go Mac → IDE → push → `git pull` in datalab. Never edit in datalab or the next pull fights you.
@@ -152,13 +165,43 @@ Every independently-checkable fact correct:
 ## REMAINING — Phase 3 (short list)
 - [x] ~~**Extract `/races` schedule**~~ — done 2026-07-14. See Phase 3.5.
 - [x] ~~**Test the alarm**~~ — done 2026-07-14. Red → Discord confirmed by observation.
-- [ ] **Session times → weekend preview.** ⚠️ The `/races` payload carries `time`, `FirstPractice`, `Qualifying`, `Sprint` sub-objects — verified present, then **not extracted**. The extractor takes only `date`. Needs a second trip. Three decisions already settled:
-  - **`last_previewed_round` MUST be its own state key.** If the preview writes `last_posted_round`, Thursday's preview sets it to 10 and Monday `latest > last_posted` → `10 > 10` → false → **the recap silently never posts**. Staleness breaks the same way (`round > last_posted_round`). This is the one bug in the feature that can kill everything built today.
-  - **`ZoneInfo("America/New_York")`, never a hardcoded `-04:00`.** Stdlib on 3.13. Store UTC, render local at template time. DST ends the first Sunday in November and the season runs to December — a hardcoded offset shifts every session by an hour for the final races, and renders *plausibly* wrong.
-  - Sprint weekends drop FP2/FP3 — schema must tolerate nulls. Both shapes are already in your data (round 9 sprint, round 10 normal).
-  - **The test that matters:** run the preview for round 10, then confirm the detector still posts the recap for round 10. That's the collision.
-- [ ] Confirm Discord output is a rich embed w/ pre-send validator, or build it.
-- [ ] **Run live across a real race weekend** — Spa (round 10), Sun 2026-07-19 → recap Mon 2026-07-20. Round 9 was retroactive (9 days stale, posted by hand with an inline override); this is the real thing.
+- [x] ~~Confirm Discord output is a rich embed~~ — confirmed 2026-07-14. Validator existence still unverified; not urgent (~500 chars against a 6000 ceiling).
+- [x] ~~**Session times → weekend preview**~~ — done 2026-07-14. See Phase 3.6.
+- [ ] Extract `/qualifying` results — still only enables a future quali-vs-race story module. Genuinely optional.
+- [ ] **Run live across a real race weekend** — Spa (round 10). Preview fires **Thu 2026-07-16** (first cron run where race_date ≤ today+3 → 00:00 EDT), race **Sun 2026-07-19**, recap **Mon 2026-07-20**. All three unattended. Round 9 was retroactive (9 days stale, posted by hand with an inline override); this is the real thing.
+
+## COMPLETED — Phase 3.6: WEEKEND PREVIEW ✅ (2026-07-14)
+Posts a Discord embed ~3 days before each race with session times in local time. The second half of the `/races` work — the schedule extractor pulled dates and dropped the session times.
+
+**Verified sprint session keys (live 2026 payload, not memory):**
+- Normal weekend: `FirstPractice`, `SecondPractice`, `ThirdPractice`, `Qualifying`
+- Sprint weekend: `FirstPractice`, `SprintQualifying`, `Sprint`, `Qualifying` — **FP2/FP3 keys are absent, not null**
+- **No `SprintShootout`** in 2025 or 2026. Ergast-era naming changed; don't trust memory here.
+- Race-level `time` always present alongside `date`.
+
+**Built:**
+- `extract_schedule.py` — 7 new UTC timestamp columns: `race_datetime`, `fp1/fp2/fp3_datetime`, `qualifying_datetime`, `sprint_datetime`, `sprint_qualifying_datetime`. `_session_datetime(race, key)` helper DRYs date+time. **DROP+CREATE, not ALTER** (see lessons).
+- `stg_race_schedule` — 12 columns. Additive only; `schedule_key`/`season`/`round`/`race_date` untouched so the staleness query is unaffected. `not_null` on `race_datetime` only — the 6 session times are legitimately nullable.
+- `story_engine/preview.py` — own file, own CLI. Not a StoryModule: it's a separate posting decision on different data, not a story about results.
+- `detector.py` — `"last_previewed_round": -1` added to `_default_state()`. Only detector change permitted.
+- `run_pipeline.sh` — `python3 -m story_engine.preview --season "$SEASON" || fail` after the detector.
+
+**Fires when:** `race_date >= CURRENT_DATE AND race_date <= CURRENT_DATE + 3 AND round > last_previewed_round`. Cron evaluates this ~4×/day; the state key is what makes it post once.
+
+**43 dbt tests green** (up from 36: +1 model, +6 tests).
+
+**Verified by execution:**
+| Check | Result |
+|---|---|
+| Silence (Spa 5 days out, window is 3) | `No upcoming races within 3 days` — correct no-op |
+| Collision — `last_posted_round` after preview | still **9**. Monday's recap safe |
+| `--dry-run` mutates state? | no |
+| Timezone, July | 11:30Z → **7:30 AM** EDT (UTC−4) |
+| **Timezone, December** | Abu Dhabi 13:00Z Dec 6 → **8:00 AM** EST (**UTC−5**) — DST rollover handled |
+| Embed POST | 2xx — malformed embed would 4xx → raise → exit 1 |
+| State restore after test | clean, no `last_previewed_round: 99` residue |
+
+**The December check is the one that matters.** July can't distinguish `ZoneInfo` from a hardcoded `-04:00` — both render 7:30. They diverge on 1 Nov when DST ends, and the season runs to 6 Dec. A fixed offset would put every session in the final races an hour late, and render *plausibly*.
 
 ## COMPLETED — Phase 3.5: STALENESS CHECK ✅ (2026-07-14)
 **The problem it solves:** the pipeline can succeed at doing nothing forever while Kuma glows green. A hardcoded 2025 did this today. Results data structurally cannot detect it — if the data never arrives, there is nothing to look at. Only the calendar knows what *should* exist.
@@ -188,11 +231,29 @@ Cleanup is self-healing — `dbt build` rebuilds staging from raw and the row ev
 **Known tradeoff:** `check_staleness()` catches `CatalogException` if `stg_race_schedule` is missing → returns `None` → **fail-open**. If the model is ever renamed or dropped, staleness silently never fires and stays green forever — the exact bug class this fixes, hiding inside the fix. Defensible because `dbt build` always precedes the detector, but it is a known hole.
 
 ## Phase 4 — portfolio hardening
-- [ ] GitHub Actions CI (dbt build + tests + sqlfluff on push, README badge) — HIGH ROI, can slot in anytime
+- [x] ~~**GitHub Actions CI**~~ — done 2026-07-15. See below.
 - [ ] dbt docs → GitHub Pages (hosted lineage DAG)
-- [ ] README: architecture diagram, design-decisions section, **REAL recap screenshot** (the money shot — round 9 output is now a genuine artifact), demo GIF
+- [ ] README: architecture diagram, design-decisions section, **REAL recap screenshot** (the money shot — wait for Spa's unattended post, not round 9's hand-triggered one), demo GIF. Currently a badge + title stub, which is honest.
 - [ ] Observability: structured run logs (`logs/` exists) + run-history table
-- [x] ~~Commit plan over `docs/PROJECT_PLAN.md`~~ → this v6 supersedes v5; commit it
+- [ ] **Python tests for `extract/` and `story_engine/`** — CI covers the dbt layer ONLY. There is no pytest anywhere. A regression in the story engine's phrasing, the detector's state logic, or `_format_time`'s timezone handling sails straight through a green badge. Separate build; the gap is real.
+- [x] ~~Commit plan over `docs/PROJECT_PLAN.md`~~ → this doc supersedes v5
+
+### CI (2026-07-15) ✅
+`.github/workflows/dbt-ci.yml` — push + PR to main. checkout@v4 → setup-python@v5 (3.13) → `pip install -r requirements.txt` → `python scripts/load_fixtures.py` → `cd dbt && dbt build --profiles-dir .`. No secrets, no Jolpica calls. **36s, PASS=43 TOTAL=43 — exact match with datalab.**
+
+**Both reconciliation tests pass in a clean runner** (`assert_derived_standings_match_official`, `assert_constructor_standings_match_official`). That's the whole point: CI exercises the real model DAG, not a stub.
+
+- **Fixtures:** `tests/fixtures/*.csv` — **full 2025 season**, dumped from the live warehouse. 479 race_results · 120 sprint_results · 21 driver_standings · 10 constructor_standings · 24 race_schedule. 500K total.
+- **`scripts/load_fixtures.py`** — creates `data/f1.duckdb`, `CREATE SCHEMA raw`, then `CREATE OR REPLACE TABLE raw.<t> AS SELECT * FROM read_csv_auto(...)` per file. **No hardcoded DDL** — the CSV carries the schema. Table list derived from files present.
+- **`profiles.yml` needed no change** — `../data/f1.duckdb` in a fresh runner is just a new file.
+- **Versions pinned same day:** `dbt-core==1.11.12`, `dbt-duckdb==1.10.1` — matching production exactly.
+
+**CI earned its keep on day one**, surfacing a deprecation nobody was reading past `tail -5`:
+```
+[WARNING][MissingArgumentsPropertyInGenericTestDeprecation]
+Found top-level arguments to test `accepted_values` on 'mart_race_changes'
+```
+dbt 1.11 is deprecating that YAML shape. **Filed:** nest under `arguments:` in `_marts__models.yml` (2 lines).
 
 **Interview lines now earned (all true, all tested):**
 - "The dead-man's switch is inverted — success pings, failure stays silent, so a crashed cron surfaces instead of hiding."
@@ -204,6 +265,7 @@ Cleanup is self-healing — `dbt build` rebuilds staging from raw and the row ev
 More story modules (fastest lap — needs data extraction; biggest-gap-closer) · clinch/elimination math (LAST — fiddly, late-season) · OpenF1 tyre/pace as isolated module · LLM rewrite layer via LiteLLM (facts stay templated, LLM only rephrases) · SQLMesh PoC · historical backfill (era-aware points; 1950s shared-drive PK caveat) · multi-sport spine · Dagster.
 
 ## Small cleanups filed (none urgent)
+- **`preview.py --dry-run` should print the embed JSON.** It currently logs "would post" and exits before rendering, so it can't show you what it would post. One line; makes the dry-run a real test instead of a placebo.
 - Refactor duplicated constructor-prettify dict + `_format_points` into `story_engine/formatting.py`
 - Light same-driver de-duplication (don't feature one driver in >2 lines)
 - `requirements.txt` pins `duckdb==1.5.4`
@@ -230,9 +292,15 @@ NVMe only · $0 hard constraint · client is the only door to the API · ship th
 | Cron | `0 */6 * * * /opt/f1-data-pipeline/run_pipeline.sh >/dev/null 2>&1` |
 | Season | `SEASON="${SEASON:-$(date +%Y)}"` in `run_pipeline.sh`. Override: `SEASON=2027 ./run_pipeline.sh` |
 | Staleness | `STALENESS_DAYS = 3` (module constant in `detector.py`). Source: `staging.stg_race_schedule` |
-| Staleness test | Inject into **staging**, not raw (extractor DELETE+INSERT wipes raw): `INSERT INTO staging.stg_race_schedule VALUES ('2026-99', 2026, 99, 'Fake GP', DATE '2026-07-01')` → `python3 -m story_engine.detector --season 2026; echo "exit=$?"` → want `exit=1`. Cleanup: `./run_pipeline.sh` (dbt rebuilds staging) |
+| Staleness test | Inject into **staging**, not raw (extractor DELETE+INSERT wipes raw): `INSERT INTO staging.stg_race_schedule VALUES ('2026-99', 2026, 99, 'Fake GP', DATE '2026-07-01', ...)` → `python3 -m story_engine.detector --season 2026; echo "exit=$?"` → want `exit=1`. Cleanup: `./run_pipeline.sh` (dbt rebuilds staging) |
+| Preview | `PREVIEW_DAYS_AHEAD = 3`, `LOCAL_TZ = ZoneInfo("America/New_York")` in `story_engine/preview.py`. State key: `last_previewed_round` |
+| Preview test | Clone the next real race into the window (real session times, real null pattern): `INSERT INTO staging.stg_race_schedule SELECT '2026-99', 2026, 99, race_name \|\| ' (TEST)', DATE '<today+2>', race_datetime, fp1_datetime, fp2_datetime, fp3_datetime, qualifying_datetime, sprint_datetime, sprint_qualifying_datetime FROM staging.stg_race_schedule WHERE season=2026 AND round=<next>`. **Back up state first** — a real run writes `last_previewed_round`. Restore + `./run_pipeline.sh` to clean up |
+| Timezone spot-check | `python3 -c "import duckdb; from story_engine.preview import _format_time; con=duckdb.connect('data/f1.duckdb'); r=con.execute('SELECT round, race_name, race_datetime FROM staging.stg_race_schedule WHERE season=2026 ORDER BY round DESC LIMIT 1').fetchone(); print(r, _format_time(r[2]))"` — the **December** race is the one that proves ZoneInfo vs a hardcoded offset |
 | Secrets | `.env` — Discord webhook + `UPTIME_KUMA_PUSH_URL` (**single-quoted**) |
 | Monitor | Uptime Kuma `192.168.1.54:3001` → `F1 Pipeline`, type **Push**, interval **89995s**, Discord notification bound |
 | Manual run | `./run_pipeline.sh 2>&1 \| tail -20` |
 | Cron-fidelity test | `env -i HOME=/root PATH=/usr/bin:/bin SHELL=/bin/sh /opt/f1-data-pipeline/run_pipeline.sh` |
-| Next milestone | **Spa, round 10, Sun 2026-07-19 → unattended recap Mon 2026-07-20** |
+| CI | `.github/workflows/dbt-ci.yml` — push + PR to main. `python scripts/load_fixtures.py` → `cd dbt && dbt build --profiles-dir .`. ~36s, PASS=43 |
+| CI fixtures | `tests/fixtures/*.csv` — full 2025 season, 654 rows, 500K. Regenerate from datalab only (the warehouse lives there). **Re-extract 2026 schedule afterward** — `race_schedule` holds one season |
+| Pinned | `dbt-core==1.11.12`, `dbt-duckdb==1.10.1`, `duckdb==1.5.4` |
+| Next milestone | **Preview Thu 2026-07-16 00:00 → Spa Sun 2026-07-19 → recap Mon 2026-07-20.** All unattended |
