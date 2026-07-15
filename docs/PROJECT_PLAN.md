@@ -1,7 +1,7 @@
 ---
 project: F1 Post-Race Recap Pipeline
 role: Automated data product + data-engineering portfolio piece
-status: LIVE & AUTONOMOUS — pipeline runs unattended on cron against the live 2026 season, posts to Discord, and is monitored by a dead-man's switch. Phase 3 complete except schedule extraction. FIRST FULLY UNATTENDED RACE: Belgian GP (round 10), Sunday 2026-07-19 → recap expected Monday 2026-07-20.
+status: LIVE & AUTONOMOUS — pipeline runs unattended on cron against the live 2026 season, posts to Discord, and is monitored by a dead-man's switch verified end-to-end in both directions (success→green observed; failure→red→Discord observed). Phases 1, 2, 3, 3.5 complete. Remaining: weekend preview (session times un-extracted), then portfolio polish. FIRST FULLY UNATTENDED RACE: Belgian GP (round 10), Sunday 2026-07-19 → recap expected Monday 2026-07-20.
 runs_on: LXC 107 "datalab" (.58), NVMe only
 repo: github.com/SRP300/f1-data-pipeline (public)
 last_updated: 2026-07-14
@@ -16,7 +16,20 @@ Automated ELT pipeline posting a data-driven race recap to Discord after every G
 ## Where it stands (2026-07-14)
 **It runs itself.** Every 6 hours: pull Jolpica → rebuild 9 dbt models → 36 tests → decide whether there's a story → post to Discord → ping Uptime Kuma. Failure kills the heartbeat and alerts. Nothing here needs a human.
 
-Phase 3 (automation) went from "next up" to essentially done in one session. The story engine was validated against **live 2026 data it had never seen** (round 9, British GP) and got every independently-checkable fact right. What remains: schedule extraction (now understood as load-bearing, see Phase 3.5), testing the alarm, and Sunday.
+Phase 3 (automation) and Phase 3.5 (staleness) both went from "next up" to shipped and proven in one session. The story engine was validated against **live 2026 data it had never seen** (round 9, British GP) and got every independently-checkable fact right. Both alarms — heartbeat lapse and staleness — were **deliberately fired and observed**, not assumed. What remains: the weekend preview (session times un-extracted), a rich-embed confirmation, and Sunday.
+
+**The full failure chain is now verified link by link:**
+
+| Link | How verified |
+|---|---|
+| `detector exit 1` | executed — Fake GP round 99 → `exit=1` |
+| `\|\| fail` → `exit 1` | read — `run_pipeline.sh` L51–54 |
+| unguarded extracts abort | read — `set -euo pipefail` L21 |
+| heartbeat unreachable on failure | read — sits after detector, no trap/finally |
+| Kuma goes red | observed |
+| Discord alert lands | observed |
+
+Nothing in the monitoring is taken on faith.
 
 ## ⚠️ Jolpica is batch (shapes Phase 3)
 Data updates the Monday after a race ("ideally a few hours post-session, no promises"). So: recap SLA = "posts when results appear," detection = poll-until-present with a `last_posted_round` marker + fingerprint stability check (never post a podium a penalty then changes). Not real-time. **Confirmed accurate in practice** — round 9 (5 Jul) was present and complete when first polled 14 Jul.
@@ -85,7 +98,7 @@ Container clock is **EDT** (dbt logs UTC internally — ignore it; cron follows 
 - `SEASON=2027 ./run_pipeline.sh` → `No race results found for season 2027.` + exit 0 + heartbeat fired. The Jan–Feb dead zone (year rolls over, season starts in March) is a quiet no-op, not a two-month alert storm.
 - `./run_pipeline.sh` with no prefix → round 9. Confirms cron's actual view of the world.
 
-**✓ TESTED: the alarm itself.** Success → green is proven. Break → no heartbeat → red → Discord has never fired. A monitor never seen firing is decoration. Cheap test: set interval to 60, don't run, wait 2 min, confirm Discord alerts, restore 89995, re-run to green.
+**✅ VERIFIED: the alarm fires (2026-07-14).** Deliberately broke it — interval → 60s, ran nothing, let the heartbeat lapse. Kuma went red; the Discord alert landed in the monitoring channel. Restored to 89995, re-ran to green. This tests the thing that actually matters: not "do notifications exist" but "is the notification bound to *this* monitor" — different questions, and only one of them saves you at 6am. A monitor never seen firing is decoration.
 
 ## VALIDATION RECORD — first live data (2026-07-14)
 Round 9, **British GP** (Silverstone, 5 Jul 2026) — the story engine's first contact with data it had never seen. Also the **4th sprint round of 2026**, so it exercised sprint extraction and the UNION ALL into the mart on first contact.
@@ -121,7 +134,12 @@ Every independently-checkable fact correct:
 - **`env -i` is the real cron test.** Every hand-run inherits an active venv and a cwd; cron gets neither.
 - **Don't use Jolpica's `current` alias for season.** Detector state is season-keyed; `current` never changes the key, so 2027 would inherit 2026's `last_posted_round` and post nothing all year. Same silent-success bug in a different hat. **Keep SEASON a real year.**
 - **Don't let an agent wrap the empty-season path in try/except.** Swallowing it means exit 0 on every failure, which kills the dead-man's switch entirely — strictly worse than the bug being fixed.
-- `curl` was not installed in datalab (extractors use `requests`).
+- **The January mental model is subtle — get it right.** It is tempting to say "January is safe because no races are scheduled, so the table is empty." **False.** F1 calendars publish a year ahead; Jolpica will have ~24 rows for 2027 by January 2027. Staleness doesn't fire because every `race_date` is in the **future**, not because the table is empty. Right outcome, wrong reason — and that wrong model is how someone later "optimizes" the query and breaks it. (The `SEASON=2027` test run in July 2026 passed against an *unpublished* season, which is a genuinely different case than the one that recurs every January.)
+- **`set -euo pipefail` is what guards the unguarded steps.** dbt and the detector call `fail()` explicitly; the extracts rely on `set -e`. Without it a failed extract wouldn't abort — dbt would build on yesterday's data, 36 tests would pass (stale data is still *valid* data), the detector would say "already posted," and the heartbeat would fire **green**. Silent success in the last place you'd look.
+- **`set -a` / `set +a` around the `.env` source** is what auto-exports `$UPTIME_KUMA_PUSH_URL` and `$SEASON` into the subprocess environment. Without it the quoting fix wouldn't reach curl.
+- **Agents drift on reasoning even when the code is right.** Over one session the agent: dropped session times it had itself verified were in the payload, got the January reasoning wrong twice after being corrected once, and answered "Open Questions: None" to a question that was explicitly asked. Read the *reasoning*, not just the diff.
+- **Test the alarm, never just the silence.** Both the Kuma monitor and the staleness check were initially "verified" by proving they *don't* false-fire. That proves nothing. An alarm never seen firing is decoration — break it on purpose.
+
 - Config (`SEASON`) belongs in the script; secrets (webhooks, push URL) belong in `.env`.
 - Edits go Mac → IDE → push → `git pull` in datalab. Never edit in datalab or the next pull fights you.
 
@@ -132,24 +150,42 @@ Every independently-checkable fact correct:
 - Re-entry: `pct enter 107` → `cd /opt/f1-data-pipeline` → `source venv/bin/activate`.
 
 ## REMAINING — Phase 3 (short list)
-- [ ] **Extract `/races` schedule** — ⬆️ **REPRIORITIZED: load-bearing, not cosmetic.** See Phase 3.5.
-- [ ] Extract `/qualifying` — still only enables a future quali-vs-race module. Genuinely optional.
-- [ ] **Test the alarm** — break it once, confirm red → Discord.
+- [x] ~~**Extract `/races` schedule**~~ — done 2026-07-14. See Phase 3.5.
+- [x] ~~**Test the alarm**~~ — done 2026-07-14. Red → Discord confirmed by observation.
+- [ ] **Session times → weekend preview.** ⚠️ The `/races` payload carries `time`, `FirstPractice`, `Qualifying`, `Sprint` sub-objects — verified present, then **not extracted**. The extractor takes only `date`. Needs a second trip. Three decisions already settled:
+  - **`last_previewed_round` MUST be its own state key.** If the preview writes `last_posted_round`, Thursday's preview sets it to 10 and Monday `latest > last_posted` → `10 > 10` → false → **the recap silently never posts**. Staleness breaks the same way (`round > last_posted_round`). This is the one bug in the feature that can kill everything built today.
+  - **`ZoneInfo("America/New_York")`, never a hardcoded `-04:00`.** Stdlib on 3.13. Store UTC, render local at template time. DST ends the first Sunday in November and the season runs to December — a hardcoded offset shifts every session by an hour for the final races, and renders *plausibly* wrong.
+  - Sprint weekends drop FP2/FP3 — schema must tolerate nulls. Both shapes are already in your data (round 9 sprint, round 10 normal).
+  - **The test that matters:** run the preview for round 10, then confirm the detector still posts the recap for round 10. That's the collision.
 - [ ] Confirm Discord output is a rich embed w/ pre-send validator, or build it.
-- [ ] **Run live across a real race weekend** — Spa (round 10), Sun 2026-07-19 → recap Mon 2026-07-20. Round 9 was retroactive (9 days stale); this is the real thing.
+- [ ] **Run live across a real race weekend** — Spa (round 10), Sun 2026-07-19 → recap Mon 2026-07-20. Round 9 was retroactive (9 days stale, posted by hand with an inline override); this is the real thing.
 
-## Phase 3.5 — STALENESS CHECK (new; the real fix for silent success)
-**The problem:** the pipeline can succeed at doing nothing forever while Kuma glows green. Today it was a hardcoded 2025. In January it will be a legitimately empty season — *and that's correct behavior*. **Kuma cannot tell those two apart. Neither can the pipeline.** Results data structurally cannot answer this: if the data never arrives, there is nothing to look at.
+## COMPLETED — Phase 3.5: STALENESS CHECK ✅ (2026-07-14)
+**The problem it solves:** the pipeline can succeed at doing nothing forever while Kuma glows green. A hardcoded 2025 did this today. Results data structurally cannot detect it — if the data never arrives, there is nothing to look at. Only the calendar knows what *should* exist.
 
-**The fix:** only the calendar knows what *should* exist. Jolpica's `/races` schedule endpoint is the hook. Alert when a race's date has passed by more than N days and its results still haven't appeared.
+**Built:**
+- `extract/extract_schedule.py` → `raw.race_schedule`. Paginates `{season}/races` via the existing `JolpicaClient` (the only door to the API). Idempotent DELETE+INSERT, PK `(season, round)`. Raw JSON to `data/raw/f1_race_schedule_{season}.json`.
+- `stg_race_schedule` — source → staged CTE, `schedule_key` surrogate. Tests: not_null on season/round/race_date, unique+not_null on `schedule_key`.
+- `detector.py`: `STALENESS_DAYS = 3` (module constant, not env), `ACTION_STALE`, `_STALE_ROUND_QUERY`, `check_staleness()`.
+- `run_pipeline.sh`: schedule extract added to the extract block, before dbt build.
 
-This is why `/races` was misfiled in v5 as a "next race footer" nicety — and why the "race-weekend-aware cron" in v5 never got built. Both wanted the same missing dependency.
+**Fires when:** a scheduled race for the season has `race_date < CURRENT_DATE - 3` AND `round > last_posted_round`. N=3 exceeds Jolpica's observed batch lag (~1–2 days), so a Sunday race alerts Wednesday.
 
-Design sketch (not built):
-- Extract `/races` schedule → `raw.race_schedule`
-- Detector gains a staleness branch: latest scheduled race whose date < today − N days AND round > `last_posted_round` → **alert path** (exit 1 / no heartbeat), not the quiet no-data path
-- N must exceed Jolpica's normal batch lag (~1–2 days observed; pick 3–4)
-- Correctly stays silent Jan–Feb because no race is *scheduled* in that window — the calendar distinguishes "nothing should have happened" from "something should have and didn't"
+**Wired into exactly two paths** — `no_data` and `already_posted`. **NOT** the pending/debounce path: stale means results never came, not that they came late and are being verified. A catch-all at the end of `detect_and_post()` would break this.
+
+**Exit semantics:** `ACTION_STALE` joins `ACTION_POST_FAILED` in `sys.exit(1)` → `|| fail` → no heartbeat → Kuma red → existing Discord alert. No second notification channel. This feels wrong at first (Jolpica being late isn't *your* bug) but the pipeline's job is not "run a script," it's "post a recap after every race." If Silverstone was 4 days ago and nothing posted, the product is failing regardless of fault. **The dead-man's switch measures the product, not the script.**
+
+**✅ PROVEN TO FIRE (2026-07-14).** Injected a fake past race into staging (raw would be wiped by the extractor's DELETE+INSERT):
+```sql
+INSERT INTO staging.stg_race_schedule VALUES ('2026-99', 2026, 99, 'Fake GP', DATE '2026-07-01');
+```
+```
+STALE: Fake GP (round 99) was 13 days ago and has not been posted (last_posted_round=9).
+exit=1
+```
+Cleanup is self-healing — `dbt build` rebuilds staging from raw and the row evaporates. State verified intact after.
+
+**Known tradeoff:** `check_staleness()` catches `CatalogException` if `stg_race_schedule` is missing → returns `None` → **fail-open**. If the model is ever renamed or dropped, staleness silently never fires and stays green forever — the exact bug class this fixes, hiding inside the fix. Defensible because `dbt build` always precedes the detector, but it is a known hole.
 
 ## Phase 4 — portfolio hardening
 - [ ] GitHub Actions CI (dbt build + tests + sqlfluff on push, README badge) — HIGH ROI, can slot in anytime
@@ -193,6 +229,8 @@ NVMe only · $0 hard constraint · client is the only door to the API · ship th
 | Logs | `logs/` (gitignored) |
 | Cron | `0 */6 * * * /opt/f1-data-pipeline/run_pipeline.sh >/dev/null 2>&1` |
 | Season | `SEASON="${SEASON:-$(date +%Y)}"` in `run_pipeline.sh`. Override: `SEASON=2027 ./run_pipeline.sh` |
+| Staleness | `STALENESS_DAYS = 3` (module constant in `detector.py`). Source: `staging.stg_race_schedule` |
+| Staleness test | Inject into **staging**, not raw (extractor DELETE+INSERT wipes raw): `INSERT INTO staging.stg_race_schedule VALUES ('2026-99', 2026, 99, 'Fake GP', DATE '2026-07-01')` → `python3 -m story_engine.detector --season 2026; echo "exit=$?"` → want `exit=1`. Cleanup: `./run_pipeline.sh` (dbt rebuilds staging) |
 | Secrets | `.env` — Discord webhook + `UPTIME_KUMA_PUSH_URL` (**single-quoted**) |
 | Monitor | Uptime Kuma `192.168.1.54:3001` → `F1 Pipeline`, type **Push**, interval **89995s**, Discord notification bound |
 | Manual run | `./run_pipeline.sh 2>&1 \| tail -20` |
