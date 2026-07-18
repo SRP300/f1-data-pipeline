@@ -30,3 +30,6 @@ logs/
 
 __pycache__/
 *.pyc
+
+# State files
+scripts/watch_state.json
