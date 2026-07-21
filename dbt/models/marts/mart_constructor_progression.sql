@@ -14,10 +14,11 @@
     per result).  Sprint points come from stg_sprint_results (likewise).
     They are combined via UNION ALL + GROUP BY (season, round, constructor_id).
 
-    Tiebreak is cumulative points, then race wins (GP wins only — sprint
-    P1 does NOT count as a "win" for FIA constructor tiebreaking).  Full
-    FIA countback is not pre-built; if reconciliation shows it's needed
-    the test will surface the gap and we'll add it then.
+    Ranking uses row_number() with the full FIA countback: cumulative points,
+    then most wins, most P2s, most P3s, … down to P15 (GP race finishes
+    only — sprint P1 does NOT count as a "win").  This matches the driver
+    mart (mart_championship_progression) exactly, substituting constructor_id
+    for driver_id.
 
     This mart should reconcile to the official /constructorStandings
     endpoint; see tests/assert_constructor_standings_match_official.sql.
@@ -63,14 +64,28 @@ combined as (
     group by season, round, constructor_id
 ),
 
-race_wins as (
-    -- Count GP race wins only (sprint P1 does not count).
-    -- A race win = one of the constructor's drivers finished P1.
+race_finish_counts as (
+    -- Per-round finish-position counts for FIA countback (GP races only).
+    -- A constructor's count = sum across all its drivers in that round.
     select
         season,
         round,
         constructor_id,
-        sum(case when finish_position = 1 then 1 else 0 end)  as wins_this_round
+        sum(case when finish_position = 1  then 1 else 0 end)  as p1_this_round,
+        sum(case when finish_position = 2  then 1 else 0 end)  as p2_this_round,
+        sum(case when finish_position = 3  then 1 else 0 end)  as p3_this_round,
+        sum(case when finish_position = 4  then 1 else 0 end)  as p4_this_round,
+        sum(case when finish_position = 5  then 1 else 0 end)  as p5_this_round,
+        sum(case when finish_position = 6  then 1 else 0 end)  as p6_this_round,
+        sum(case when finish_position = 7  then 1 else 0 end)  as p7_this_round,
+        sum(case when finish_position = 8  then 1 else 0 end)  as p8_this_round,
+        sum(case when finish_position = 9  then 1 else 0 end)  as p9_this_round,
+        sum(case when finish_position = 10 then 1 else 0 end)  as p10_this_round,
+        sum(case when finish_position = 11 then 1 else 0 end)  as p11_this_round,
+        sum(case when finish_position = 12 then 1 else 0 end)  as p12_this_round,
+        sum(case when finish_position = 13 then 1 else 0 end)  as p13_this_round,
+        sum(case when finish_position = 14 then 1 else 0 end)  as p14_this_round,
+        sum(case when finish_position = 15 then 1 else 0 end)  as p15_this_round
     from race_points
     group by season, round, constructor_id
 ),
@@ -81,12 +96,26 @@ per_round as (
         c.round,
         c.constructor_id,
         c.points,
-        coalesce(w.wins_this_round, 0)  as wins_this_round
+        coalesce(f.p1_this_round,  0)  as p1_this_round,
+        coalesce(f.p2_this_round,  0)  as p2_this_round,
+        coalesce(f.p3_this_round,  0)  as p3_this_round,
+        coalesce(f.p4_this_round,  0)  as p4_this_round,
+        coalesce(f.p5_this_round,  0)  as p5_this_round,
+        coalesce(f.p6_this_round,  0)  as p6_this_round,
+        coalesce(f.p7_this_round,  0)  as p7_this_round,
+        coalesce(f.p8_this_round,  0)  as p8_this_round,
+        coalesce(f.p9_this_round,  0)  as p9_this_round,
+        coalesce(f.p10_this_round, 0)  as p10_this_round,
+        coalesce(f.p11_this_round, 0)  as p11_this_round,
+        coalesce(f.p12_this_round, 0)  as p12_this_round,
+        coalesce(f.p13_this_round, 0)  as p13_this_round,
+        coalesce(f.p14_this_round, 0)  as p14_this_round,
+        coalesce(f.p15_this_round, 0)  as p15_this_round
     from combined c
-    left join race_wins w
-        on c.season = w.season
-       and c.round = w.round
-       and c.constructor_id = w.constructor_id
+    left join race_finish_counts f
+        on c.season = f.season
+       and c.round = f.round
+       and c.constructor_id = f.constructor_id
 ),
 
 cumulative as (
@@ -102,10 +131,51 @@ cumulative as (
             order by round
         )                                                   as cumulative_points,
 
-        sum(wins_this_round) over (
-            partition by season, constructor_id
-            order by round
-        )                                                   as wins_to_date
+        sum(p1_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as wins_to_date,
+        sum(p2_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p2,
+        sum(p3_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p3,
+        sum(p4_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p4,
+        sum(p5_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p5,
+        sum(p6_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p6,
+        sum(p7_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p7,
+        sum(p8_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p8,
+        sum(p9_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p9,
+        sum(p10_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p10,
+        sum(p11_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p11,
+        sum(p12_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p12,
+        sum(p13_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p13,
+        sum(p14_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p14,
+        sum(p15_this_round) over (
+            partition by season, constructor_id order by round
+        )                                                   as p15
 
     from per_round
 ),
@@ -113,9 +183,16 @@ cumulative as (
 ranked as (
     select
         *,
-        rank() over (
+        -- Use row_number with full FIA countback to ensure exact match with official standings
+        row_number() over (
             partition by season, round
-            order by cumulative_points desc, wins_to_date desc
+            order by
+                cumulative_points desc,
+                wins_to_date desc,
+                p2 desc, p3 desc, p4 desc, p5 desc,
+                p6 desc, p7 desc, p8 desc, p9 desc,
+                p10 desc, p11 desc, p12 desc, p13 desc,
+                p14 desc, p15 desc
         )                                                   as standings_position
 
     from cumulative
