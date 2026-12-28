@@ -39,7 +39,7 @@ select
     p.standings_position,
     p.cumulative_points,
     coalesce(d.full_name, p.driver_id) as full_name
-from marts.mart_championship_progression p
+from marts.mart_driver_standings p
 left join staging.stg_drivers d on p.driver_id = d.driver_id
 where p.season = ?
   and p.round = ?

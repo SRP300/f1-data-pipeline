@@ -1,7 +1,7 @@
 /*
     Singular test: assert derived championship standings match official standings.
 
-    Compares our DERIVED final-round standings (from mart_championship_progression,
+    Compares our DERIVED final-round standings (from mart_driver_standings,
     which sums race+sprint points) against the OFFICIAL standings landed from the
     Jolpica API (stg_driver_standings).
 
@@ -24,23 +24,21 @@
 with
 
 derived_final as (
-    -- Get each driver's final-round standings from our derived mart.
-    -- We filter to each driver's personal MAX(round) per season.
-    -- REASONING: Official year-end standings represent each driver's cumulative
-    -- points AS OF the final round. For a driver who exited mid-season, their
-    -- cumulative total is flat after their last race (they scored nothing since).
-    -- Therefore, their last available mart row exactly equals their year-end total.
-    -- We are safely comparing their carried-forward final total to the official standings.
+    -- The whole table after the season's latest round, absent drivers included.
+    -- REASONING: Official standings rank every driver AS OF the latest round.
+    -- A driver who missed it keeps their points but not necessarily their place:
+    -- others overtake them.  So their own last race is the wrong row to compare
+    -- (points would match, position would not).
     select
         season,
         driver_id,
         cumulative_points,
         standings_position
-    from {{ ref('mart_championship_progression') }}
-    where (season, round, driver_id) in (
-        select season, max(round), driver_id
-        from {{ ref('mart_championship_progression') }}
-        group by season, driver_id
+    from {{ ref('mart_driver_standings') }}
+    where (season, round) in (
+        select season, max(round)
+        from {{ ref('mart_driver_standings') }}
+        group by season
     )
 ),
 
