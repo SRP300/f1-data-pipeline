@@ -123,6 +123,8 @@ Every independently-checkable fact correct:
 **Data / modeling (carried from v5):**
 - Points scales hard-coded era-aware: race 25-18-15-12-10-8-6-4-2-1, sprint 8-7-6-5-4-3-2-1, NO fastest-lap point 2025+.
 - No cross-join spines (fabricate rows for non-participants). Cumulative sums carry forward naturally.
+- **Standings need the absent drivers; results don't (2026-12-28).** Points carry forward for a driver who misses a race, but *positions* only do if that driver is still ranked. The progression mart ranked participants only, so an absent scorer vanished and everyone below them moved up a place. The reconciliation test caught it in 2026: replayed on public results, the old code fails after every round from the Dutch GP on (Hadjar out for rounds 12–14, then Tsunoda, Ocon and Hirakawa scoring and leaving). `mart_driver_standings` now ranks every driver from their first appearance onwards, over a season-to-date spine. It's the one exception to the rule above: its extra rows are standings, flagged `took_part = false`, and `mart_championship_progression` still holds participants only.
+- **A failing season blocks the next one.** The tests cover every season in the warehouse, and the extractors only refresh the current `SEASON`. A 2026 mismatch left in place on January 1 would stop every 2027 post too.
 - Reconcile derived vs official with dbt tests; official `/standings` is the CHECK, not the source.
 - SQL = judgment (scoring/filtering), Python = expression (phrasing).
 - Story modules stay SILENT on dull weeks (`fired=False`); furniture always renders.
