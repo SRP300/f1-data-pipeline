@@ -41,12 +41,39 @@ models:
                   - 'ACCIDENT'
                   - 'RETIRED'
 
+  - name: mart_driver_standings
+    description: >
+      The full driver championship table after each round, including
+      drivers who missed that round (took_part = false).
+      Grain: (season, round, driver_id), from each driver's first
+      appearance of the season onwards. Points are race+sprint.
+      Tiebreak is cumulative points then full FIA countback.
+    columns:
+      - name: standing_key
+        description: "Surrogate key: md5(season-round-driver_id)"
+        tests:
+          - unique
+          - not_null
+
+      - name: cumulative_points
+        tests:
+          - not_null
+
+      - name: standings_position
+        tests:
+          - not_null
+
+      - name: took_part
+        description: "False when the driver missed both the race and the sprint"
+        tests:
+          - not_null
+
   - name: mart_championship_progression
     description: >
-      Cumulative championship standings after each round.
-      Grain: (season, round, driver_id). Points are race-only
-      (sprint points deferred to Phase 2). Tiebreak is
-      cumulative points then wins (simplified countback).
+      Cumulative championship standings after each round, for the
+      drivers who took part in it.
+      Grain: (season, round, driver_id). Points and positions come
+      from mart_driver_standings.
     columns:
       - name: progression_key
         description: "Surrogate key: md5(season-round-driver_id)"
@@ -115,3 +142,31 @@ models:
       - name: round
         tests:
           - not_null
+
+unit_tests:
+  - name: absent_driver_keeps_championship_place
+    description: >
+      B misses round 2 while second in the championship. B must still be
+      ranked, C must not move up into B's place, and D only appears from
+      their debut in round 2.
+    model: mart_driver_standings
+    given:
+      - input: ref('fct_race_results')
+        rows:
+          - {season: 2026, round: 1, driver_id: a, points: 25, finish_position: 1}
+          - {season: 2026, round: 1, driver_id: b, points: 18, finish_position: 2}
+          - {season: 2026, round: 1, driver_id: c, points: 1, finish_position: 10}
+          - {season: 2026, round: 2, driver_id: a, points: 25, finish_position: 1}
+          - {season: 2026, round: 2, driver_id: c, points: 8, finish_position: 6}
+          - {season: 2026, round: 2, driver_id: d, points: 2, finish_position: 9}
+      - input: ref('stg_sprint_results')
+        rows: []
+    expect:
+      rows:
+        - {round: 1, driver_id: a, took_part: true, points_this_round: 25, cumulative_points: 25, standings_position: 1}
+        - {round: 1, driver_id: b, took_part: true, points_this_round: 18, cumulative_points: 18, standings_position: 2}
+        - {round: 1, driver_id: c, took_part: true, points_this_round: 1, cumulative_points: 1, standings_position: 3}
+        - {round: 2, driver_id: a, took_part: true, points_this_round: 25, cumulative_points: 50, standings_position: 1}
+        - {round: 2, driver_id: b, took_part: false, points_this_round: 0, cumulative_points: 18, standings_position: 2}
+        - {round: 2, driver_id: c, took_part: true, points_this_round: 8, cumulative_points: 9, standings_position: 3}
+        - {round: 2, driver_id: d, took_part: true, points_this_round: 2, cumulative_points: 2, standings_position: 4}

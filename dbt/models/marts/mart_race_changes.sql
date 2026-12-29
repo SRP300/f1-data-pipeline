@@ -29,6 +29,11 @@
     compare against.  points_scored_this_round is the exception: for
     the first appearance it equals cumulative_points (i.e. all points
     came from that round).
+
+    A driver who missed a round has no row for it, but still counts in it:
+    deltas are taken over mart_driver_standings, which ranks absent drivers
+    too, and the rows for missed rounds are dropped at the end.  So "previous"
+    always means the round before, not the driver's last race.
 */
 
 with
@@ -42,6 +47,7 @@ driver_base as (
         season,
         round,
         driver_id,
+        took_part,
         cumulative_points,
         standings_position,
 
@@ -59,7 +65,7 @@ driver_base as (
             partition by season, round
         )  as leader_points_this_round
 
-    from {{ ref('mart_championship_progression') }}
+    from {{ ref('mart_driver_standings') }}
 ),
 
 driver_deltas as (
@@ -67,6 +73,7 @@ driver_deltas as (
         season,
         round,
         driver_id,
+        took_part,
 
         standings_position                          as championship_position,
         prev_standings_position                     as prev_championship_position,
@@ -151,6 +158,7 @@ driver_rows as (
         positions_gained_on_track,
         finish_status
     from driver_with_race
+    where took_part
 ),
 
 -- =========================================================================
